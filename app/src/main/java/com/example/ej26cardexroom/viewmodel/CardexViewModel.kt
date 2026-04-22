@@ -13,6 +13,8 @@ import com.example.ej26cardexroom.data.local.MateriaEntity
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -37,7 +39,9 @@ class CardexViewModel(
     var editandoId by mutableStateOf<Int?>(null)
         private set
 
-    private val modoFiltro = MutableStateFlow(ModoFiltro.TODOS)
+    private val _modoFiltro = MutableStateFlow(ModoFiltro.TODOS)
+    val modoFiltro = _modoFiltro.asStateFlow()
+
     private val semestreFiltro = MutableStateFlow<Int?>(null)
 
     val materias: StateFlow<List<MateriaEntity>> = repository.materias.stateIn(
@@ -52,9 +56,12 @@ class CardexViewModel(
         emptyList()
     )
 
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     val registros: StateFlow<List<CardexDetalle>> =
-        semestreFiltro.flatMapLatest { semestre ->
-            if (modoFiltro.value == ModoFiltro.POR_SEMESTRE && semestre != null) {
+        combine(_modoFiltro, semestreFiltro) { modo, semestre ->
+            modo to semestre
+        }.flatMapLatest { (modo, semestre) ->
+            if (modo == ModoFiltro.POR_SEMESTRE && semestre != null) {
                 repository.getRegistrosBySemestre(semestre)
             } else {
                 repository.getRegistros()
@@ -64,6 +71,19 @@ class CardexViewModel(
             SharingStarted.WhileSubscribed(5000),
             emptyList()
         )
+
+    // NUEVO: Créditos calculados dinámicamente según lo que se muestra
+    val creditosFiltrados: StateFlow<Int> = combine(registros, materiasFaltantes, _modoFiltro) { reg, falt, modo ->
+        if (modo == ModoFiltro.FALTANTES) {
+            falt.sumOf { it.creditos }
+        } else {
+            reg.sumOf { it.creditos }
+        }
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        0
+    )
 
     val creditosAprobados: StateFlow<Int> = repository.creditosAprobados.stateIn(
         viewModelScope,
@@ -88,10 +108,8 @@ class CardexViewModel(
     }
 
     fun setModoFiltro(modo: ModoFiltro) {
-        modoFiltro.value = modo
+        _modoFiltro.value = modo
     }
-
-    fun getModoFiltro(): ModoFiltro = modoFiltro.value
 
     fun setSemestreFiltro(valor: String) {
         semestreFiltro.value = valor.toIntOrNull()
